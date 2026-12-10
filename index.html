@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Disan Ludo</title>
+<meta name="theme-color" content="#120a35">
+<link rel="icon" href="icon.svg">
+<link rel="manifest" href="manifest.json">
+<style>
+:root{--card:#1f1550;--line:#382a8a;--ink:#f5f2ff;--mut:#a79ed6;--gold:#ffc83d}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:radial-gradient(120% 80% at 50% 0,#2b1c75,#120a35 70%) fixed}
+body{padding:env(safe-area-inset-top) 14px calc(env(safe-area-inset-bottom) + 16px);display:flex;flex-direction:column;align-items:center}
+header{display:flex;align-items:center;gap:10px;margin:14px 0 10px}
+header img{width:46px;height:46px;border-radius:12px}
+h1{font-size:28px;margin:0;letter-spacing:.3px}
+h1 b{color:var(--gold)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;width:min(100%,420px);display:grid;gap:12px}
+label{font-size:14px;color:var(--mut)}
+input{width:100%;padding:13px 14px;border-radius:12px;border:2px solid var(--line);background:#150d3d;color:var(--ink);font-size:17px}
+input:focus,button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+button{font:inherit;font-weight:700;padding:13px 16px;border-radius:14px;border:0;background:var(--gold);color:#2a1b00;cursor:pointer}
+button.alt{background:#3a2c92;color:var(--ink)}
+button:disabled{opacity:.45;cursor:default}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.err{color:#ff8a80;min-height:1.2em;margin:0;font-size:14px}
+#game{width:100%;display:flex;flex-direction:column;align-items:center;gap:10px}
+.bar{width:min(100%,520px);display:flex;justify-content:space-between;align-items:center;gap:10px}
+#code{font-size:22px;font-weight:800;letter-spacing:4px;color:var(--gold)}
+#st{font-weight:700;font-size:17px}
+#msg{color:var(--mut);font-size:14px;min-height:1.2em;margin:0}
+canvas{border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.45);touch-action:manipulation}
+.chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.chip{display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:99px;background:var(--card);border:2px solid var(--line);font-size:14px}
+.chip i{width:12px;height:12px;border-radius:50%}
+.chip.on{border-color:var(--gold)}
+.chip.off{opacity:.4}
+.ctl{width:min(100%,520px);display:grid;grid-template-columns:96px 1fr;gap:10px}
+#dice{font-size:40px;padding:0;height:78px;border-radius:20px;background:#fff;color:#1b1446}
+.ctl .col{display:grid;gap:10px;align-content:center}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><img src="icon.svg" alt=""><h1>Disan <b>Ludo</b></h1></header>
+
+<main id="lobby" class="card">
+  <div><label for="nm">Your name</label><input id="nm" maxlength="12" autocomplete="nickname" placeholder="e.g. Disan"></div>
+  <button id="create">Create room</button>
+  <div><label for="rc">Or enter a room code</label><input id="rc" maxlength="6" autocapitalize="characters" placeholder="ABCD"></div>
+  <button id="join" class="alt">Join room</button>
+  <p class="err" id="err"></p>
+  <p style="margin:0;color:var(--mut);font-size:13px">Free to play. Create a room and share the code with friends.</p>
+</main>
+
+<main id="game" hidden>
+  <div class="bar"><div><small style="color:var(--mut)">Room code</small><div id="code"></div></div><div id="st" style="text-align:right"></div></div>
+  <canvas id="cv"></canvas>
+  <p id="msg"></p>
+  <div class="chips" id="chips"></div>
+  <div class="ctl">
+    <button id="dice" aria-label="Roll dice">🎲</button>
+    <div class="col">
+      <button id="start" hidden>Start game</button>
+      <button id="again" hidden>Play again</button>
+    </div>
+  </div>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const COL=['#e53935','#43a047','#fdd835','#1e88e5'],NAME=['Red','Green','Yellow','Blue'];
+const TRACK='1,6 2,6 3,6 4,6 5,6 6,5 6,4 6,3 6,2 6,1 6,0 7,0 8,0 8,1 8,2 8,3 8,4 8,5 9,6 10,6 11,6 12,6 13,6 14,6 14,7 14,8 13,8 12,8 11,8 10,8 9,8 8,9 8,10 8,11 8,12 8,13 8,14 7,14 6,14 6,13 6,12 6,11 6,10 6,9 5,8 4,8 3,8 2,8 1,8 0,8 0,7 0,6'.split(' ').map(s=>s.split(',').map(Number));
+const OFF=[0,13,26,39],SAFE=[0,8,13,21,26,34,39,47],Q=[[0,0],[9,0],[9,9],[0,9]];
+const HOME=[i=>[1+i,7],i=>[7,1+i],i=>[13-i,7],i=>[7,13-i]];
+const FIN=[[-.9,0],[0,-.9],[.9,0],[0,.9]];
+const cv=$('cv');let S=null,ME=null,ws=null,hits=[];
+
+function pos(s,p,i){
+  if(p===0){const[q,r]=Q[s];return[q+2+(i%2)*2,r+2+(i>>1)*2]}
+  if(p<=51){const[a,b]=TRACK[(OFF[s]+p-1)%52];return[a+.5,b+.5]}
+  if(p<=56){const[a,b]=HOME[s](p-52);return[a+.5,b+.5]}
+  return[7.5+FIN[s][0]+(FIN[s][1]?(i-1.5)*.18:0),7.5+FIN[s][1]+(FIN[s][0]?(i-1.5)*.18:0)];
+}
+function mySeat(){const p=S&&S.players.find(p=>p.id===ME);return p?p.seat:-1}
+
+function size(){const w=Math.min(innerWidth-28,520),d=devicePixelRatio||1;cv.width=cv.height=Math.round(w*d);cv.style.width=cv.style.height=w+'px';if(S)draw()}
+addEventListener('resize',size);
+
+function draw(){
+  const u=cv.width/15,x=cv.getContext('2d');
+  x.clearRect(0,0,cv.width,cv.height);x.fillStyle='#fff';x.fillRect(0,0,cv.width,cv.height);
+  for(let s=0;s<4;s++){
+    const[q,r]=Q[s];x.fillStyle=COL[s];x.fillRect(q*u,r*u,6*u,6*u);
+    x.fillStyle='#fff';x.fillRect((q+1)*u,(r+1)*u,4*u,4*u);
+    for(let i=0;i<4;i++){const[a,b]=pos(s,0,i);x.beginPath();x.arc(a*u,b*u,.6*u,0,7);x.fillStyle=COL[s]+'44';x.fill()}
+  }
+  const cell=(a,b,f)=>{x.fillStyle=f;x.fillRect(a*u,b*u,u,u);x.strokeStyle='#c9c4e0';x.lineWidth=1;x.strokeRect(a*u,b*u,u,u)};
+  TRACK.forEach(([a,b],i)=>{
+    const s=OFF.indexOf(i);cell(a,b,s>=0?COL[s]:'#fff');
+    if(s<0&&SAFE.includes(i)){x.fillStyle='#9a93c4';x.font=u*.7+'px sans-serif';x.textAlign='center';x.textBaseline='middle';x.fillText('★',(a+.5)*u,(b+.55)*u)}
+  });
+  for(let s=0;s<4;s++)for(let i=0;i<5;i++){const[a,b]=HOME[s](i);cell(a,b,COL[s])}
+  [[[6,6],[6,9]],[[6,6],[9,6]],[[9,6],[9,9]],[[6,9],[9,9]]].forEach(([p,q],s)=>{
+    x.fillStyle=COL[s];x.beginPath();x.moveTo(p[0]*u,p[1]*u);x.lineTo(q[0]*u,q[1]*u);x.lineTo(7.5*u,7.5*u);x.fill()});
+  hits=[];if(!S)return;
+  const L=[],cnt={};
+  S.tok.forEach((ts,s)=>ts.forEach((p,i)=>{const[a,b]=pos(s,p,i),k=p===0?'b'+s+i:a+','+b;cnt[k]=(cnt[k]||0)+1;L.push({s,i,a,b,k})}));
+  const seen={},ms=mySeat();
+  L.forEach(t=>{
+    const n=cnt[t.k],j=seen[t.k]=(seen[t.k]||0)+1;let a=t.a,b=t.b,r=.38;
+    if(n>1){r=.26;const g=2*Math.PI*j/n;a+=Math.cos(g)*.24;b+=Math.sin(g)*.24}
+    x.beginPath();x.arc(a*u,b*u,r*u,0,7);x.fillStyle=COL[t.s];x.fill();x.lineWidth=u*.07;x.strokeStyle='#fff';x.stroke();
+    x.beginPath();x.arc(a*u,b*u,r*u*.45,0,7);x.fillStyle='rgba(0,0,0,.25)';x.fill();
+    if(S.phase==='move'&&S.turn===ms&&t.s===ms&&S.mv.includes(t.i)){
+      x.beginPath();x.arc(a*u,b*u,(r+.15)*u,0,7);x.lineWidth=u*.09;x.strokeStyle='#111';x.setLineDash([u*.15,u*.1]);x.stroke();x.setLineDash([]);
+      hits.push({i:t.i,a,b});
+    }
+  });
+}
+cv.onclick=e=>{
+  const r=cv.getBoundingClientRect(),a=(e.clientX-r.left)/r.width*15,b=(e.clientY-r.top)/r.height*15;
+  let best=null,d=1;hits.forEach(h=>{const q=Math.hypot(h.a-a,h.b-b);if(q<d){d=q;best=h}});
+  if(best)send({t:'move',tok:best.i});
+};
+
+function ui(){
+  const sc=mySeat(),my=S.turn===sc;
+  $('code').textContent=S.room;
+  let st='';
+  if(S.phase==='lobby')st='Waiting… '+S.players.length+'/4 players';
+  else if(S.phase==='over')st='🏆 '+NAME[S.winner]+' wins!';
+  else{const t=S.players.find(p=>p.seat===S.turn);st=my?(S.phase==='move'?'Tap a marked token':'Your turn: roll!'):(t?t.name:'')+'’s turn'}
+  $('st').textContent=st;$('msg').textContent=S.msg||'';
+  $('chips').replaceChildren(...S.players.map(p=>{
+    const c=document.createElement('span');c.className='chip'+(p.seat===S.turn&&S.phase!=='lobby'&&S.phase!=='over'?' on':'')+(p.left?' off':'');
+    const i=document.createElement('i');i.style.background=COL[p.seat];
+    c.append(i,p.name+(p.id===ME?' (you)':''));return c}));
+  $('dice').textContent=S.dice||'🎲';$('dice').disabled=!(my&&S.phase==='roll');
+  $('start').hidden=!(S.phase==='lobby'&&S.host===ME);$('start').disabled=S.players.length<2;
+  $('again').hidden=!(S.phase==='over'&&S.host===ME);
+  draw();
+}
+
+/* ---------- connection ---------- */
+const send=m=>ws&&ws.readyState===1&&ws.send(JSON.stringify(m));
+async function join(room){
+  const name=$('nm').value.trim()||'Player';
+  try{localStorage.nm=name}catch(e){}
+  $('err').textContent='';$('create').disabled=$('join').disabled=true;
+  ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);
+  ws.onopen=()=>send({t:'join',room,name});
+  ws.onmessage=e=>{
+    const m=JSON.parse(e.data);
+    if(m.t==='welcome'){ME=m.id;$('lobby').hidden=true;$('game').hidden=false;size()}
+    else if(m.t==='err'){$('err').textContent=m.msg;$('create').disabled=$('join').disabled=false}
+    else if(m.t==='state'){S=m;ui()}
+  };
+  ws.onclose=()=>{if(S){$('st').textContent='Disconnected. Reload the page.'}else{$('err').textContent='Could not connect to the server.';$('create').disabled=$('join').disabled=false}};
+}
+$('create').onclick=()=>{const A='ABCDEFGHJKLMNPQRSTUVWXYZ';join(Array.from({length:4},()=>A[Math.random()*A.length|0]).join(''))};
+$('join').onclick=()=>{const c=$('rc').value.trim();if(c)join(c);else $('err').textContent='Enter the room code first.'};
+$('dice').onclick=()=>send({t:'roll'});
+$('start').onclick=()=>send({t:'start'});
+$('again').onclick=()=>send({t:'again'});
+try{$('nm').value=localStorage.nm||''}catch(e){}
+</script>
+</body>
+</html>
